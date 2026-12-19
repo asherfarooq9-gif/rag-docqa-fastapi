@@ -10,7 +10,10 @@ from pypdf.errors import PyPdfError
 from docqa.errors import UnprocessableDocument
 from docqa.models import Segment
 
-_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
+# Deliberately simple: a lazy group followed by optional trailers backtracks cubically on
+# long whitespace runs. The closing "#" sequence is stripped in _heading() instead.
+_HEADING_RE = re.compile(r"^(#{1,6})[ \t]+(\S.*)$")
+_CLOSING_RE = re.compile(r"(?:^|[ \t])#+$")
 
 
 @dataclass(frozen=True)
@@ -51,6 +54,14 @@ def parse_text(data: bytes) -> ParsedDocument:
     return ParsedDocument([Segment(text=text)], None)
 
 
+def _heading(line: str) -> tuple[int, str] | None:
+    match = _HEADING_RE.match(line)
+    if not match:
+        return None
+    title = _CLOSING_RE.sub("", match.group(2).rstrip()).rstrip()
+    return (len(match.group(1)), title) if title else None
+
+
 def parse_markdown(data: bytes) -> ParsedDocument:
     """Split on headings so each chunk can cite the section it came from."""
     segments: list[Segment] = []
@@ -68,13 +79,13 @@ def parse_markdown(data: bytes) -> ParsedDocument:
     for line in data.decode("utf-8").splitlines():
         if line.lstrip().startswith("```"):
             in_fence = not in_fence
-        match = None if in_fence else _HEADING_RE.match(line)
-        if match:
+        heading = None if in_fence else _heading(line)
+        if heading:
             flush()
-            level = len(match.group(1))
+            level, title = heading
             while path and path[-1][0] >= level:
                 path.pop()
-            path.append((level, match.group(2)))
+            path.append((level, title))
         else:
             buf.append(line)
     flush()
