@@ -49,6 +49,9 @@ class Settings(BaseSettings):
 
     max_upload_bytes: int = 10 * 1024 * 1024
     max_pdf_pages: int = 300
+    max_pdf_chars: int = Field(default=3_000_000, ge=1000)  # extracted text cap
+    pdf_timeout_s: float = Field(default=30.0, gt=0)
+    pdf_memory_mb: int = Field(default=1024, ge=128)
     max_json_body_bytes: int = Field(default=64 * 1024, ge=1024)  # every non-upload route
     max_chunks_per_doc: int = Field(default=2000, ge=1)
     max_total_chunks: int = Field(default=50_000, ge=1)

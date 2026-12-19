@@ -18,7 +18,7 @@ from docqa.errors import (
 from docqa.factory import build_embedder, build_llm, build_store
 from docqa.llm import LLM
 from docqa.models import ChunkRecord, DocumentRecord
-from docqa.parsing import parse_document
+from docqa.parsing import PdfLimits, parse_document
 from docqa.retrieval import HybridRetriever, OverlapReranker
 from docqa.stores.base import VectorStore
 from docqa.uploads import validate_upload
@@ -39,6 +39,12 @@ class DocQAService:
         self.store = store or build_store(settings, self.embedder.dim)
         self.store.check_embedder(self.embedder.name, self.embedder.dim)
         self.llm = llm or build_llm(settings)
+        self._pdf_limits = PdfLimits(
+            settings.max_pdf_pages,
+            settings.max_pdf_chars,
+            settings.pdf_timeout_s,
+            settings.pdf_memory_mb,
+        )
         retriever = HybridRetriever(
             self.store, self.embedder, OverlapReranker(), settings.candidate_k
         )
@@ -49,7 +55,7 @@ class DocQAService:
         sha = hashlib.sha256(data).hexdigest()
         if self.store.find_by_hash(sha):
             raise DuplicateDocument("This exact file has already been uploaded.")
-        parsed = parse_document(upload.kind, data, self.settings.max_pdf_pages)
+        parsed = parse_document(upload.kind, data, self._pdf_limits)
         pieces = chunk_segments(
             parsed.segments, self.settings.chunk_tokens, self.settings.chunk_overlap
         )

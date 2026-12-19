@@ -79,6 +79,8 @@ Refusal: `{"answerable": false, "answer": "I don't know based on the uploaded do
 | `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | – | Standard vendor variable names |
 | `ANTHROPIC_MODEL` / `OPENAI_MODEL` | `claude-sonnet-5-5` / `gpt-4o-mini` | Model ids (check they exist for your account) |
 | `OPENAI_EMBEDDING_MODEL` / `_DIM` | `text-embedding-3-small` / `1536` | Dim must match the model |
+| `MAX_PDF_CHARS` | 3000000 | Cap on extracted PDF text (decompression-bomb guard) |
+| `PDF_TIMEOUT_S`, `PDF_MEMORY_MB` | 30, 1024 | PDF text extraction runs in a child process killed after this wall-clock time and limited to this much address space (POSIX) |
 | `MAX_UPLOAD_BYTES`, `MAX_PDF_PAGES` | 10 MiB, 300 | Upload limits (counted as bytes stream in, so chunked requests cannot bypass them) |
 | `MAX_CHUNKS_PER_DOC`, `MAX_TOTAL_CHUNKS` | 2000, 50000 | Chunk caps per document / whole store (413 `capacity_exceeded`) |
 | `MAX_EMBED_CHARS_PER_REQUEST` | 2000000 | Max characters sent to the embedder per upload; checked before any embedding call |
