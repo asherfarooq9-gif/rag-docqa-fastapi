@@ -5,6 +5,10 @@ services:
     build: .
     ports: ["8000:8000"]
     env_file: [{ path: .env, required: false }]
+    environment:
+      # Pinned here because env_file values (e.g. a relative path from .env.example) would
+      # override the image default and point outside the /data volume.
+      DOCQA_SQLITE_PATH: /data/docqa.sqlite3
     volumes: ["docqa-data:/data"]
 
   app-pgvector:
@@ -25,7 +29,7 @@ services:
       POSTGRES_USER: docqa
       POSTGRES_PASSWORD: docqa   # local development only
       POSTGRES_DB: docqa
-    ports: ["5432:5432"]
+    ports: ["127.0.0.1:5432:5432"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U docqa"]
       interval: 5s
