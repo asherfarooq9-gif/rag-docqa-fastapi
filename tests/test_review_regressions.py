@@ -5,6 +5,7 @@ import time
 from docqa.chunking import chunk_segment
 from docqa.models import Segment
 from docqa.parsing import parse_markdown
+from docqa.uploads import validate_upload
 
 
 def test_markdown_heading_parse_is_linear() -> None:
@@ -23,3 +24,10 @@ def test_long_unbroken_word_is_split_into_bounded_chunks() -> None:
     pieces = chunk_segment(Segment("x" * 50_000), 50, 10)
     assert len(pieces) > 1
     assert max(len(p.text) for p in pieces) <= 50 * 102
+
+
+def test_long_filename_keeps_extension() -> None:
+    up = validate_upload("a" * 130 + ".pdf", b"%PDF-1.4", 1000)
+    assert up.kind == "pdf"
+    assert up.filename.endswith(".pdf")
+    assert len(up.filename) <= 120

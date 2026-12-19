@@ -11,6 +11,7 @@ from docqa.errors import UnprocessableDocument, UnsupportedFileType, UploadTooLa
 ALLOWED = {".pdf": "pdf", ".txt": "txt", ".md": "md"}
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 _UNSAFE_RE = re.compile(r"[^\w.\- ]")
+_MAX_NAME = 120
 
 
 @dataclass(frozen=True)
@@ -26,7 +27,15 @@ def safe_filename(raw: str | None) -> str:
     name = PurePosixPath(name).name
     name = _CONTROL_RE.sub("", name)
     name = _UNSAFE_RE.sub("_", name).strip(" .")
-    return name[:120]
+    if len(name) > _MAX_NAME:
+        stem, dot, ext = name.rpartition(".")
+        # Truncate the stem, never the extension (it decides the file type).
+        name = (
+            f"{stem[: _MAX_NAME - len(ext) - 1]}.{ext}"
+            if dot and len(ext) < 16
+            else name[:_MAX_NAME]
+        )
+    return name.rstrip(" .")
 
 
 def validate_upload(raw_name: str | None, data: bytes, max_bytes: int) -> ValidatedUpload:
