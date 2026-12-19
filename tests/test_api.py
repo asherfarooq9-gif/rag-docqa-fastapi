@@ -9,8 +9,8 @@ def _upload(client: TestClient, name: str, data: bytes, ctype: str = "text/plain
 
 
 def test_health(client: TestClient) -> None:
-    body = client.get("/health").json()
-    assert body["status"] == "ok"
+    assert client.get("/health").json() == {"status": "ok"}
+    body = client.get("/health/details").json()
     assert body["embedder"].startswith("hashing")
     assert body["llm"] == "extractive-fake"
 

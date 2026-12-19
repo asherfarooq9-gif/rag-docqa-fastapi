@@ -16,6 +16,7 @@ from docqa.config import Settings
 from docqa.errors import DocQAError, UploadTooLarge
 from docqa.logging_config import configure_logging
 from docqa.models import DocumentRecord
+from docqa.security import ApiKeyMiddleware, TokenBucketLimiter
 from docqa.service import DocQAService
 
 log = logging.getLogger(__name__)
@@ -42,15 +43,29 @@ class QueryIn(BaseModel):
 
 def create_app(settings: Settings | None = None, service: DocQAService | None = None) -> FastAPI:
     cfg = settings or Settings()
+    cfg.check_exposure()  # refuse to start exposed and unauthenticated
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         configure_logging(cfg.log_level)
+        if not cfg.auth_enforced:
+            log.warning("API authentication is OFF (no DOCQA_API_KEY); loopback/explicit opt-out")
         app.state.service = service or DocQAService(cfg)
         yield
         app.state.service.close()
 
-    app = FastAPI(title="docqa", version=__version__, lifespan=lifespan)
+    # Interactive docs cannot send the X-API-Key header, so they only exist when auth is off.
+    docs = (
+        {} if not cfg.auth_enforced else {"docs_url": None, "redoc_url": None, "openapi_url": None}
+    )
+    app = FastAPI(title="docqa", version=__version__, lifespan=lifespan, **docs)  # type: ignore[arg-type]
+    limiter = (
+        TokenBucketLimiter(cfg.rate_limit_per_minute, cfg.rate_limit_burst)
+        if cfg.rate_limit_per_minute > 0
+        else None
+    )
+    key = cfg.api_key.get_secret_value() if cfg.api_key else None
+    app.add_middleware(ApiKeyMiddleware, api_key=key, limiter=limiter)
 
     @app.exception_handler(DocQAError)
     async def handle_domain_error(_: Request, exc: DocQAError) -> JSONResponse:
@@ -68,7 +83,12 @@ def create_app(settings: Settings | None = None, service: DocQAService | None = 
         return service_
 
     @app.get("/health")
-    def health(request: Request) -> dict[str, object]:
+    def health() -> dict[str, str]:
+        """Public liveness probe (container healthcheck). Reveals nothing about the setup."""
+        return {"status": "ok"}
+
+    @app.get("/health/details")
+    def health_details(request: Request) -> dict[str, object]:
         s = svc(request)
         return {
             "status": "ok",

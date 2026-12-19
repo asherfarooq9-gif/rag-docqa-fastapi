@@ -34,7 +34,7 @@ flowchart LR
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt && pip install -e . --no-deps
 python scripts/demo.py                       # offline demo on examples/
-uvicorn docqa.main:app --reload              # API on :8000, docs at /docs
+python -m docqa                              # API on 127.0.0.1:8000, docs at /docs (auth off)
 
 curl -F "file=@examples/beekeeping_basics.txt" localhost:8000/documents
 curl localhost:8000/query -H 'content-type: application/json' \
@@ -52,7 +52,10 @@ Docker (verified: image builds, runs as non-root uid 10001, `/health` returns ok
 | `GET /documents` | List documents | 200 |
 | `DELETE /documents/{id}` | Remove doc + its chunks | 204; 404; 422 malformed id |
 | `POST /query` `{"question", "top_k"?}` | Answer with citations | 200 (check `answerable`); 422 invalid body; 502 provider failure |
-| `GET /health` | Liveness + active providers | 200 |
+| `GET /health` | Public liveness probe, `{"status":"ok"}` only | 200 |
+| `GET /health/details` | Version, embedder, LLM, document count (needs key) | 200; 401 |
+
+All routes except `/health` require `X-API-Key` when `DOCQA_API_KEY` is set (401 otherwise; 429 + `Retry-After` when rate-limited).
 
 Example answer (real output, offline providers):
 
@@ -79,6 +82,12 @@ Refusal: `{"answerable": false, "answer": "I don't know based on the uploaded do
 | `CHUNK_TOKENS`, `CHUNK_OVERLAP` | 180, 30 | Chunk size/overlap (approximate tokens) |
 | `TOP_K`, `CANDIDATE_K` | 4, 20 | Final passages / per-retriever candidates |
 | `MIN_CONFIDENCE` | 0.3 | Support-score threshold below which we say "I don't know" |
+| `API_KEY` | unset | Shared secret for the `X-API-Key` header (min 16 chars). Setting it also disables `/docs` |
+| `AUTH_DISABLED` | `false` | Explicit opt-out; required to serve on a non-loopback host without a key |
+| `HOST`, `PORT` | `127.0.0.1`, 8000 | Bind address for `python -m docqa` (the image sets `0.0.0.0`) |
+| `RATE_LIMIT_PER_MINUTE`, `RATE_LIMIT_BURST` | 120, 30 | In-memory token bucket per API key (valid key) or peer IP; `0` per minute disables |
+
+**Secure by default:** if `HOST` (or `uvicorn --host`) is not loopback and no `API_KEY` is set, the app refuses to start with a clear message unless `AUTH_DISABLED=true`. On loopback with no key it serves unauthenticated and logs a warning. The limiter is per process and in memory; behind a reverse proxy all unauthenticated clients share the proxy IP.
 
 Switching embedder on an existing store is refused at startup (vectors from different models are not comparable).
 
@@ -117,7 +126,7 @@ DOCQA_TEST_DATABASE_URL=postgresql://docqa:docqa@localhost:5432/docqa pytest tes
 * Prompt-injection defences (escaping, delimiters, system rules, citation verification) reduce risk, **do not eliminate it**, and were not tested against a live LLM. The extractive fake can quote injected text verbatim (it never obeys it).
 * Brute-force vector search and an in-process BM25 index: fine to ~10^5 chunks, rebuilt per process after each change; no ANN index, no incremental BM25. BM25Okapi gives zero weight to a term present in half of a 2-chunk corpus (idf=0) — irrelevant at real sizes, visible in toy tests.
 * Token counts are an approximation (word/punctuation count), not a model tokenizer.
-* PDFs: text layer only (no OCR, no table/column handling); encrypted PDFs rejected. No auth, rate limiting, or multi-tenant isolation. Starlette spools upload bodies before our size check on chunked requests — put a reverse-proxy body limit in front in production.
+* PDFs: text layer only (no OCR, no table/column handling); encrypted PDFs rejected. Single shared API key (no users, no multi-tenant isolation); rate limiting is per process. Starlette spools upload bodies before our size check on chunked requests — put a reverse-proxy body limit in front in production.
 * English-centric stopwords/stemmer.
 
 ## What I would do next

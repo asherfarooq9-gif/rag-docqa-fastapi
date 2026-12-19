@@ -12,11 +12,11 @@ RUN pip install --no-deps .
 
 RUN useradd --create-home --uid 10001 app && mkdir /data && chown app /data
 USER app
-ENV DOCQA_SQLITE_PATH=/data/docqa.sqlite3
+ENV DOCQA_SQLITE_PATH=/data/docqa.sqlite3 DOCQA_HOST=0.0.0.0
 VOLUME /data
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s \
   CMD python -c "import urllib.request,sys; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)" || exit 1
 
-CMD ["uvicorn", "docqa.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["python", "-m", "docqa"]
