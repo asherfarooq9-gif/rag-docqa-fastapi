@@ -85,7 +85,10 @@ class AnswerService:
         if not cited:
             # An answer with no verifiable citation is treated as unsupported.
             return self._idk(confidence, "no_valid_citations")
+        # Drop markers the model invented so the text never shows a source we cannot back.
+        answer = _CITE_RE.sub(lambda m: m.group(0) if m.group(1) in by_id else "", raw)
+        answer = re.sub(r"[ \t]{2,}", " ", answer).strip()
         return QueryResult(
-            answerable=True, answer=raw, confidence=confidence,
+            answerable=True, answer=answer, confidence=confidence,
             citations=[_citation(by_id[cid]) for cid in cited],
         )  # fmt: skip

@@ -1,16 +1,16 @@
 """Regression tests for issues found in the security/code review."""
 
-import time
+from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
+from rag_eval.metrics.lexical import context_scores
 
-from docqa.chunking import chunk_segment
-from docqa.config import Settings
-from docqa.models import Segment
-from docqa.parsing import parse_markdown
-from docqa.text import terms
-from docqa.uploads import validate_upload
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def test_empty_or_stopword_only_context_is_not_a_match():
+    gold = ["The hub has two ethernet ports"]
+    assert context_scores(["", "the a"], gold) == (0.0, 0.0)
 
 
 def test_markdown_heading_parse_is_linear() -> None:
