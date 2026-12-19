@@ -2,7 +2,11 @@
 
 import time
 
+import pytest
+from pydantic import ValidationError
+
 from docqa.chunking import chunk_segment
+from docqa.config import Settings
 from docqa.models import Segment
 from docqa.parsing import parse_markdown
 from docqa.text import terms
@@ -38,3 +42,8 @@ def test_terms_keep_non_ascii_words() -> None:
     assert terms("Привет мир") == ["привет", "мир"]
     assert terms("café") == ["café"]
     assert terms("北京") == ["北京"]
+
+
+def test_chunk_overlap_must_be_below_chunk_tokens() -> None:
+    with pytest.raises(ValidationError):
+        Settings(chunk_tokens=20, chunk_overlap=30, _env_file=None)  # type: ignore[call-arg]

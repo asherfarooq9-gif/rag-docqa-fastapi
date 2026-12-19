@@ -3,7 +3,7 @@ vendors' standard variable names so existing tooling just works."""
 
 from typing import Literal
 
-from pydantic import AliasChoices, Field, SecretStr
+from pydantic import AliasChoices, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -41,3 +41,9 @@ class Settings(BaseSettings):
     candidate_k: int = Field(default=20, ge=1, le=200)
     min_confidence: float = Field(default=0.3, ge=0.0, le=1.0)
     log_level: str = "INFO"
+
+    @model_validator(mode="after")
+    def _overlap_below_chunk_size(self) -> "Settings":
+        if self.chunk_overlap >= self.chunk_tokens:
+            raise ValueError("DOCQA_CHUNK_OVERLAP must be smaller than DOCQA_CHUNK_TOKENS")
+        return self
