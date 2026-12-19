@@ -9,9 +9,10 @@ from docqa.models import ChunkRecord, DocumentRecord
 
 
 class VectorStore(Protocol):
-    def check_embedder(self, name: str, dim: int) -> None:
-        """Pin the embedder identity; raise ConfigError if it differs from what
-        built the existing index (mixing embedding spaces silently ruins retrieval)."""
+    def check_embedder(self, name: str, dim: int, version: str) -> None:
+        """Pin the embedder identity and version; raise ConfigError if they differ from what
+        built the existing index (mixing embedding spaces silently ruins retrieval). A store
+        that holds documents but carries no version stamp is refused too."""
         ...
 
     def add_document(

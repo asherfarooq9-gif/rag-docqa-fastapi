@@ -49,3 +49,12 @@ class ProviderError(DocQAError):
 class ConfigError(DocQAError):
     status_code = 500
     code = "config_error"
+
+
+def embedder_version_message(stored: str | None, configured: str) -> str:
+    was = f"version '{stored}'" if stored else "no version stamp (built before versioning)"
+    return (
+        f"The stored vectors were built with embedder {was}, but this build uses version "
+        f"'{configured}'; the same text now embeds differently, so retrieval would silently "
+        "degrade. Re-ingest: delete the store (or delete all documents) and upload them again."
+    )

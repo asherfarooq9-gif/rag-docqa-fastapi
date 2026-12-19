@@ -10,7 +10,7 @@ import threading
 import numpy as np
 
 from docqa.embeddings import Vectors
-from docqa.errors import ConfigError, DuplicateDocument
+from docqa.errors import ConfigError, DuplicateDocument, embedder_version_message
 from docqa.models import ChunkRecord, DocumentRecord
 
 _SCHEMA = """
@@ -51,19 +51,34 @@ class SQLiteStore:
         row = self._conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
         return None if row is None else str(row[0])
 
-    def check_embedder(self, name: str, dim: int) -> None:
+    def check_embedder(self, name: str, dim: int, version: str) -> None:
         with self._lock:
             existing = self._meta("embedder")
+            stored_version = self._meta("embedder_version")
             if existing is None:
                 with self._conn:
                     self._conn.execute(
                         "INSERT INTO meta VALUES ('embedder', ?)", (f"{name}|{dim}",)
                     )
-            elif existing != f"{name}|{dim}":
+                    self._conn.execute(
+                        "INSERT INTO meta VALUES ('embedder_version', ?)", (version,)
+                    )
+                return
+            if existing != f"{name}|{dim}":
                 raise ConfigError(
                     f"Store was built with embedder '{existing}' but '{name}|{dim}' is configured. "
                     "Use a new store or re-ingest."
                 )
+            if stored_version is None:
+                has_docs = self._conn.execute("SELECT 1 FROM documents LIMIT 1").fetchone()
+                if has_docs:
+                    raise ConfigError(embedder_version_message(None, version))
+                with self._conn:
+                    self._conn.execute(
+                        "INSERT INTO meta VALUES ('embedder_version', ?)", (version,)
+                    )
+            elif stored_version != version:
+                raise ConfigError(embedder_version_message(stored_version, version))
 
     def revision(self) -> int:
         with self._lock:

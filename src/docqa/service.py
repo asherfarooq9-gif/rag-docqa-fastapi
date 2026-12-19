@@ -37,7 +37,7 @@ class DocQAService:
         self.settings = settings
         self.embedder = embedder or build_embedder(settings)
         self.store = store or build_store(settings, self.embedder.dim)
-        self.store.check_embedder(self.embedder.name, self.embedder.dim)
+        self.store.check_embedder(self.embedder.name, self.embedder.dim, self.embedder.version)
         self.llm = llm or build_llm(settings)
         self._pdf_limits = PdfLimits(
             settings.max_pdf_pages,

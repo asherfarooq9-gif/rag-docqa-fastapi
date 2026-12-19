@@ -20,9 +20,17 @@ from docqa.text import terms
 Vectors = NDArray[np.float32]
 
 
+# Bump when a change makes the same text embed differently (tokeniser, hashing scheme, ...),
+# so stores built earlier are refused instead of silently returning poor matches.
+#   1: ASCII-only tokenisation   2: Unicode-letter tokenisation (e1ef4fc)
+HASHING_VERSION = "2"
+OPENAI_EMBEDDER_VERSION = "1"
+
+
 class Embedder(Protocol):
     name: str
     dim: int
+    version: str  # compatibility stamp for stored vectors; see HASHING_VERSION
 
     def embed(self, texts: Sequence[str]) -> Vectors:
         """Return an (n, dim) float32 matrix of L2-normalised row vectors."""
@@ -39,6 +47,7 @@ class HashingEmbedder:
     def __init__(self, dim: int = 1024) -> None:
         self.dim = dim
         self.name = f"hashing-{dim}"
+        self.version = HASHING_VERSION
 
     def _bucket(self, feature: str) -> tuple[int, float]:
         # blake2b, not hash(): Python's str hash is salted per process.
@@ -73,6 +82,7 @@ class OpenAIEmbedder:
         self._model = model
         self.dim = dim
         self.name = f"openai-{model}-{dim}"
+        self.version = OPENAI_EMBEDDER_VERSION
 
     def embed(self, texts: Sequence[str]) -> Vectors:
         from openai import OpenAIError

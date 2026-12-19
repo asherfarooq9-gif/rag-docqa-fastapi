@@ -95,7 +95,7 @@ Refusal: `{"answerable": false, "answer": "I don't know based on the uploaded do
 
 **Secure by default:** if `HOST` (or `uvicorn --host`) is not loopback and no `API_KEY` is set, the app refuses to start with a clear message unless `AUTH_DISABLED=true`. On loopback with no key it serves unauthenticated and logs a warning. The limiter is per process and in memory; behind a reverse proxy all unauthenticated clients share the proxy IP.
 
-Switching embedder on an existing store is refused at startup (vectors from different models are not comparable).
+Switching embedder on an existing store is refused at startup (vectors from different models are not comparable). Each store also records an `embedder_version`, bumped whenever the same text would embed differently (e.g. the Unicode tokeniser change). A store built by another version — or an unstamped store that already holds documents — is refused with a re-ingest message instead of silently returning poor matches. **Upgrading from a pre-hardening store with documents requires re-ingesting.**
 
 ## Development
 

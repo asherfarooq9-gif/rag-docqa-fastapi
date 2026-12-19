@@ -40,7 +40,7 @@ def test_pgvector_roundtrip() -> None:
     store = PgVectorStore(URL, emb.dim)
     doc_id = uuid.uuid4().hex[:12]
     try:
-        store.check_embedder(emb.name, emb.dim)
+        store.check_embedder(emb.name, emb.dim, emb.version)
         r0 = store.revision()
         add(store, emb, doc_id, ["Honey bees build wax comb.", "Mangroves anchor river mud."])
         assert store.revision() == r0 + 1
@@ -59,7 +59,7 @@ def _fresh_store(dim: int = 64) -> Any:
     assert URL
     _reset()
     store = PgVectorStore(URL, dim)
-    store.check_embedder("t", dim)
+    store.check_embedder("t", dim, "1")
     return store
 
 
@@ -228,3 +228,31 @@ def test_unit_pgvector_requires_explicit_database_url() -> None:
 
     with pytest.raises(ConfigError, match="DOCQA_DATABASE_URL"):
         build_store(Settings(store="pgvector", _env_file=None), 8)  # type: ignore[call-arg]
+
+
+@needs_db
+def test_pgvector_embedder_version_mismatch_and_legacy_store() -> None:
+    from docqa.errors import ConfigError
+    from docqa.stores.pgvector_store import PgVectorStore
+
+    assert URL
+    emb = HashingEmbedder(64)
+    store = _fresh_store()  # stamped "t|64" / "1"
+    try:
+        with pytest.raises(ConfigError, match="Re-ingest"):
+            store.check_embedder("t", 64, "2")
+        add(store, emb, "d1", ["Honey bees build wax comb."])
+        store._call(lambda c: c.execute("DELETE FROM meta WHERE key='embedder_version'"))
+        with pytest.raises(ConfigError, match="no version stamp"):
+            store.check_embedder("t", 64, "1")
+    finally:
+        store.close()
+    _reset()
+    fresh = PgVectorStore(URL, 64)
+    try:
+        fresh.check_embedder("t", 64, "1")
+        fresh._call(lambda c: c.execute("DELETE FROM meta WHERE key='embedder_version'"))
+        fresh.check_embedder("t", 64, "1")  # empty store: re-stamped
+    finally:
+        fresh.close()
+        _reset()

@@ -16,7 +16,7 @@ from typing import Any, TypeVar
 import numpy as np
 
 from docqa.embeddings import Vectors
-from docqa.errors import ConfigError, DuplicateDocument
+from docqa.errors import ConfigError, DuplicateDocument, embedder_version_message
 from docqa.models import ChunkRecord, DocumentRecord
 
 log = logging.getLogger(__name__)
@@ -92,15 +92,24 @@ class PgVectorStore:
             f" embedding vector({int(self._dim)}) NOT NULL)"  # int() - never interpolate raw input
         )
 
-    def check_embedder(self, name: str, dim: int) -> None:
+    def check_embedder(self, name: str, dim: int, version: str) -> None:
         ident = f"{name}|{dim}"
 
         def run(conn: Any) -> None:
             row = conn.execute("SELECT value FROM meta WHERE key='embedder'").fetchone()
+            vrow = conn.execute("SELECT value FROM meta WHERE key='embedder_version'").fetchone()
             if row is None:
                 conn.execute("INSERT INTO meta VALUES ('embedder', %s)", (ident,))
-            elif row[0] != ident:
+                conn.execute("INSERT INTO meta VALUES ('embedder_version', %s)", (version,))
+                return
+            if row[0] != ident:
                 raise ConfigError(f"Store built with embedder '{row[0]}', configured '{ident}'.")
+            if vrow is None:
+                if conn.execute("SELECT 1 FROM documents LIMIT 1").fetchone():
+                    raise ConfigError(embedder_version_message(None, version))
+                conn.execute("INSERT INTO meta VALUES ('embedder_version', %s)", (version,))
+            elif vrow[0] != version:
+                raise ConfigError(embedder_version_message(vrow[0], version))
 
         self._call(run)
 
