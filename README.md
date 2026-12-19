@@ -97,6 +97,10 @@ Refusal: `{"answerable": false, "answer": "I don't know based on the uploaded do
 
 Switching embedder on an existing store is refused at startup (vectors from different models are not comparable). Each store also records an `embedder_version`, bumped whenever the same text would embed differently (e.g. the Unicode tokeniser change). A store built by another version — or an unstamped store that already holds documents — is refused with a re-ingest message instead of silently returning poor matches. **Upgrading from a pre-hardening store with documents requires re-ingesting.**
 
+## Supply-chain pinning
+
+GitHub Actions are pinned to full commit SHAs (tag in a trailing comment), and the `python:3.12-slim` and `pgvector/pgvector:pg16` images to their multi-arch index digests (fetched from the Docker Hub registry API on 2026-12-19). Python dependencies in `requirements.txt` are pinned by version, not by hash. Refresh pins deliberately; a test fails on unpinned references. **UNVERIFIED:** the pinned workflow has not been run on GitHub and the pinned images have not been pulled/built (no Docker daemon here).
+
 ## Development
 
 ```bash

@@ -9,16 +9,19 @@ jobs:
     runs-on: ubuntu-latest
     services:
       db:
-        image: pgvector/pgvector:pg16
-        env: { POSTGRES_USER: docqa, POSTGRES_PASSWORD: docqa, POSTGRES_DB: docqa }
+        image: pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30  # pg16
+        env:
+          POSTGRES_USER: docqa
+          POSTGRES_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}
+          POSTGRES_DB: docqa
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U docqa" --health-interval 5s --health-retries 10
     env:
-      DOCQA_TEST_DATABASE_URL: postgresql://docqa:docqa@localhost:5432/docqa
+      DOCQA_TEST_DATABASE_URL: postgresql://docqa:ci-${{ github.run_id }}-${{ github.run_attempt }}@localhost:5432/docqa
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with: { python-version: "3.12", cache: pip }
       - run: pip install -r requirements-dev.txt && pip install -e . --no-deps
       - run: ruff check .

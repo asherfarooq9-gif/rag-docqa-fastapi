@@ -155,3 +155,20 @@ def test_compose_publishes_every_port_on_loopback_by_default() -> None:
     assert len(published) == 3  # app, app-pgvector, db
     for spec in published:
         assert spec.startswith(("${DOCQA_BIND:-127.0.0.1}:", "127.0.0.1:")), spec
+
+
+def test_supply_chain_references_are_pinned() -> None:
+    import re
+
+    wf = (ROOT / ".github/workflows/ci.yml").read_text()
+    for ref in re.findall(r"uses:\s*(\S+)", wf):
+        assert re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", ref), f"unpinned action: {ref}"
+    for path in (".github/workflows/ci.yml", "Dockerfile", "docker-compose.yml"):
+        text = (ROOT / path).read_text()
+        for image in re.findall(r"(?:^FROM|image:)\s+(\S+)", text, flags=re.M):
+            assert re.search(r"@sha256:[0-9a-f]{64}$", image), f"{path}: unpinned image {image}"
+
+
+def test_no_default_database_password_in_repo() -> None:
+    for path in ("docker-compose.yml", ".github/workflows/ci.yml", ".env.example", "README.md"):
+        assert "docqa:docqa@" not in (ROOT / path).read_text(), path

@@ -26,7 +26,7 @@ services:
 
   db:
     profiles: ["pgvector"]
-    image: pgvector/pgvector:pg16
+    image: pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30  # pg16 index digest, 2026-12-19
     environment:
       POSTGRES_USER: docqa
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
