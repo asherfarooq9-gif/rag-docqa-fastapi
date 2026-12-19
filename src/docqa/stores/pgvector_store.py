@@ -11,7 +11,7 @@ from typing import Any
 import numpy as np
 
 from docqa.embeddings import Vectors
-from docqa.errors import ConfigError
+from docqa.errors import ConfigError, DuplicateDocument
 from docqa.models import ChunkRecord, DocumentRecord
 
 # Complete literal statements (no string building) so static analysers can verify them.
@@ -70,6 +70,16 @@ class PgVectorStore:
         )
 
     def add_document(
+        self, doc: DocumentRecord, chunks: list[ChunkRecord], vectors: Vectors
+    ) -> None:
+        import psycopg.errors
+
+        try:
+            self._insert_document(doc, chunks, vectors)
+        except psycopg.errors.UniqueViolation as exc:  # concurrent upload of the same bytes
+            raise DuplicateDocument("This exact file has already been uploaded.") from exc
+
+    def _insert_document(
         self, doc: DocumentRecord, chunks: list[ChunkRecord], vectors: Vectors
     ) -> None:
         with self._lock, self._conn.transaction():

@@ -10,7 +10,7 @@ import threading
 import numpy as np
 
 from docqa.embeddings import Vectors
-from docqa.errors import ConfigError
+from docqa.errors import ConfigError, DuplicateDocument
 from docqa.models import ChunkRecord, DocumentRecord
 
 _SCHEMA = """
@@ -76,6 +76,14 @@ class SQLiteStore:
         )
 
     def add_document(
+        self, doc: DocumentRecord, chunks: list[ChunkRecord], vectors: Vectors
+    ) -> None:
+        try:
+            self._insert_document(doc, chunks, vectors)
+        except sqlite3.IntegrityError as exc:  # concurrent upload of the same bytes
+            raise DuplicateDocument("This exact file has already been uploaded.") from exc
+
+    def _insert_document(
         self, doc: DocumentRecord, chunks: list[ChunkRecord], vectors: Vectors
     ) -> None:
         with self._lock, self._conn:
