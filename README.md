@@ -79,7 +79,8 @@ Refusal: `{"answerable": false, "answer": "I don't know based on the uploaded do
 | `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | – | Standard vendor variable names |
 | `ANTHROPIC_MODEL` / `OPENAI_MODEL` | `claude-sonnet-5-5` / `gpt-4o-mini` | Model ids (check they exist for your account) |
 | `OPENAI_EMBEDDING_MODEL` / `_DIM` | `text-embedding-3-small` / `1536` | Dim must match the model |
-| `MAX_PDF_CHARS` | 3000000 | Cap on extracted PDF text (decompression-bomb guard) |
+| `MAX_PDF_CHARS` | 2000000 | Cap on extracted PDF text (decompression-bomb guard) |
+| `PDF_MAX_CONCURRENCY` | 4 | Simultaneous PDF worker processes; extra uploads wait 5 s then get 429 `busy` |
 | `PDF_TIMEOUT_S`, `PDF_MEMORY_MB` | 30, 1024 | PDF text extraction runs in a child process killed after this wall-clock time and limited to this much address space (POSIX) |
 | `MAX_UPLOAD_BYTES`, `MAX_PDF_PAGES` | 10 MiB, 300 | Upload limits (counted as bytes stream in, so chunked requests cannot bypass them) |
 | `MAX_CHUNKS_PER_DOC`, `MAX_TOTAL_CHUNKS` | 2000, 50000 | Chunk caps per document / whole store (413 `capacity_exceeded`) |
@@ -90,10 +91,10 @@ Refusal: `{"answerable": false, "answer": "I don't know based on the uploaded do
 | `MIN_CONFIDENCE` | 0.3 | Support-score threshold below which we say "I don't know" |
 | `API_KEY` | unset | Shared secret for the `X-API-Key` header (min 16 chars). Setting it also disables `/docs` |
 | `AUTH_DISABLED` | `false` | Explicit opt-out; required to serve on a non-loopback host without a key |
-| `HOST`, `PORT` | `127.0.0.1`, 8000 | Bind address for `python -m docqa` (the image sets `0.0.0.0`) |
+| `HOST`, `PORT` | `127.0.0.1`, 8000 | Bind address for `python -m docqa` (the image and compose pin `0.0.0.0`) |
 | `RATE_LIMIT_PER_MINUTE`, `RATE_LIMIT_BURST` | 120, 30 | In-memory token bucket per API key (valid key) or peer IP; `0` per minute disables |
 
-**Secure by default:** if `HOST` (or `uvicorn --host`) is not loopback and no `API_KEY` is set, the app refuses to start with a clear message unless `AUTH_DISABLED=true`. On loopback with no key it serves unauthenticated and logs a warning. The limiter is per process and in memory; behind a reverse proxy all unauthenticated clients share the proxy IP.
+**Secure by default:** if `HOST` (or `uvicorn --host`) is not loopback and no `API_KEY` is set, the app refuses to start with a clear message unless `AUTH_DISABLED=true`. On loopback with no key it serves unauthenticated and logs a warning. The check sees `DOCQA_HOST`, `uvicorn --host` and `UVICORN_HOST`; other launchers (gunicorn `-b`, `--uds`, `--fd`) are **not** detected, so set `DOCQA_API_KEY` there. Unstamped legacy stores built with an OpenAI embedder are accepted (their vectors never depended on the tokeniser). The limiter is per process and in memory; behind a reverse proxy all unauthenticated clients share the proxy IP.
 
 Switching embedder on an existing store is refused at startup (vectors from different models are not comparable). Each store also records an `embedder_version`, bumped whenever the same text would embed differently (e.g. the Unicode tokeniser change). A store built by another version — or an unstamped store that already holds documents — is refused with a re-ingest message instead of silently returning poor matches. **Upgrading from a pre-hardening store with documents requires re-ingesting.**
 

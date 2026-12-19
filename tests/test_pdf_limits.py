@@ -70,9 +70,46 @@ def test_wall_clock_timeout_kills_hung_worker(monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_worker_crash_is_a_clean_422(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(parsing, "_WORKER_CMD", [sys.executable, "-c", "import os; os._exit(9)"])
+    monkeypatch.setattr(
+        parsing,
+        "_WORKER_CMD",
+        [sys.executable, "-c", "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"],
+    )
     with pytest.raises(UnprocessableDocument, match="resource limits"):
         parse_pdf(make_pdf(["hello"]), PdfLimits())
+
+
+def test_broken_worker_is_a_logged_server_error_not_a_bad_upload(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from docqa.errors import ConfigError
+
+    monkeypatch.setattr(
+        parsing, "_WORKER_CMD", [sys.executable, "-c", "raise ImportError('no pypdf here')"]
+    )
+    with pytest.raises(ConfigError):
+        parse_pdf(make_pdf(["hello"]), PdfLimits())
+    assert any("pdf worker failed" in r.getMessage() for r in caplog.records)
+
+
+def test_concurrent_pdf_parsing_is_bounded(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from docqa import service as service_mod
+    from docqa.config import Settings
+    from docqa.errors import Busy
+    from docqa.service import DocQAService
+
+    monkeypatch.setattr(service_mod, "_PDF_SLOT_WAIT_S", 0.1)
+    cfg = Settings(sqlite_path=str(tmp_path / "c.db"), pdf_max_concurrency=1, _env_file=None)  # type: ignore[call-arg]
+    svc = DocQAService(cfg)
+    try:
+        assert svc._pdf_slots.acquire()  # another upload occupies the only worker slot
+        with pytest.raises(Busy):
+            svc.ingest("a.pdf", make_pdf(["hello world"]))
+        svc._pdf_slots.release()
+        assert svc.ingest("a.pdf", make_pdf(["hello world"])).num_pages == 1  # slot freed
+        assert svc._pdf_slots.acquire(blocking=False)  # and released after the parse
+    finally:
+        svc.close()
 
 
 def test_normal_pdf_still_parses_through_worker() -> None:

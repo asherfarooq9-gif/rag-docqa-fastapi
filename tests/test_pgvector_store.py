@@ -194,6 +194,7 @@ def test_unit_reconnects_once_then_gives_up() -> None:
 
     class Conn:
         closed = False
+        broken = True
 
         def close(self) -> None:
             self.closed = True
@@ -256,3 +257,30 @@ def test_pgvector_embedder_version_mismatch_and_legacy_store() -> None:
     finally:
         fresh.close()
         _reset()
+
+
+def test_unit_healthy_connection_error_is_not_treated_as_connection_loss() -> None:
+    import threading
+
+    import psycopg
+
+    from docqa.stores.pgvector_store import PgVectorStore
+
+    store = PgVectorStore.__new__(PgVectorStore)
+    store._lock = threading.RLock()
+
+    class Healthy:
+        closed = False
+        broken = False
+
+    conn = Healthy()
+    store._conn = conn
+    calls: list[int] = []
+
+    def deadlock(c: Any) -> None:
+        calls.append(1)
+        raise psycopg.errors.DeadlockDetected("deadlock")
+
+    with pytest.raises(psycopg.errors.DeadlockDetected):
+        store._call(deadlock)
+    assert calls == [1] and store._conn is conn  # no retry, connection kept

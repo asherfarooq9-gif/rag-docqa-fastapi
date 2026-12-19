@@ -9,6 +9,8 @@ services:
       # Pinned here because env_file values (e.g. a relative path from .env.example) would
       # override the image default and point outside the /data volume.
       DOCQA_SQLITE_PATH: /data/docqa.sqlite3
+      DOCQA_HOST: 0.0.0.0  # in-container bind; the host side is limited by `ports` below
+      DOCQA_PORT: "8000"
     volumes: ["docqa-data:/data"]
 
   app-pgvector:
@@ -18,8 +20,11 @@ services:
     env_file: [{ path: .env, required: false }]
     environment:
       DOCQA_STORE: pgvector
-      # No default password in the repo: set POSTGRES_PASSWORD in .env (empty => postgres refuses to start) (URL-safe chars only,
-      # e.g. `python -c "import secrets; print(secrets.token_hex(24))"`).
+      DOCQA_HOST: 0.0.0.0
+      DOCQA_PORT: "8000"
+      # No default password in the repo: set POSTGRES_PASSWORD in .env (empty => postgres
+      # refuses to start). URL-safe characters only, e.g.
+      #   python -c "import secrets; print(secrets.token_hex(24))"
       DOCQA_DATABASE_URL: postgresql://docqa:${POSTGRES_PASSWORD:-}@db:5432/docqa
     depends_on:
       db: { condition: service_healthy }

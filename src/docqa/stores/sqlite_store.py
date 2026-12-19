@@ -71,7 +71,9 @@ class SQLiteStore:
                 )
             if stored_version is None:
                 has_docs = self._conn.execute("SELECT 1 FROM documents LIMIT 1").fetchone()
-                if has_docs:
+                # OpenAI vectors never depended on our tokeniser, so an unstamped OpenAI
+                # store is still valid; only the hashing embedder's vectors changed.
+                if has_docs and not name.startswith("openai-"):
                     raise ConfigError(embedder_version_message(None, version))
                 with self._conn:
                     self._conn.execute(

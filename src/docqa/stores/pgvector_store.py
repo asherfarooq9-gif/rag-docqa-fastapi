@@ -55,9 +55,11 @@ class PgVectorStore:
         return conn
 
     def _call(self, fn: Callable[[Any], T]) -> T:
-        """Run fn(conn); if the connection is dead (DB restart, idle kill), reconnect and retry
-        once. Every statement here either is read-only or runs in a transaction that was rolled
-        back with the connection, so one retry cannot double-apply it."""
+        """Run fn(conn); if the connection itself is dead (DB restart, idle kill), reconnect
+        and retry once. Errors that leave a healthy connection (deadlock, cancelled query)
+        are raised as-is. Caveat: if the link dies after the server committed a write but
+        before we saw the reply, the retry re-runs it and reports the result of the rerun
+        (e.g. an upload shows as a duplicate); no data is corrupted."""
         import psycopg
 
         with self._lock:
@@ -67,12 +69,15 @@ class PgVectorStore:
                         self._conn = self._connect()
                     return fn(self._conn)
                 except (psycopg.OperationalError, psycopg.InterfaceError):
-                    if self._conn is not None:
+                    conn, self._conn = self._conn, None
+                    if conn is not None and not (conn.closed or conn.broken):
+                        self._conn = conn  # healthy connection: not a connectivity problem
+                        raise
+                    if conn is not None:
                         try:
-                            self._conn.close()
+                            conn.close()
                         except Exception:  # already broken: nothing to salvage
                             log.debug("closing broken connection failed", exc_info=True)
-                    self._conn = None
                     if attempt:
                         raise
                     log.warning("pgvector connection lost; reconnecting")
@@ -105,7 +110,8 @@ class PgVectorStore:
             if row[0] != ident:
                 raise ConfigError(f"Store built with embedder '{row[0]}', configured '{ident}'.")
             if vrow is None:
-                if conn.execute("SELECT 1 FROM documents LIMIT 1").fetchone():
+                has_docs = conn.execute("SELECT 1 FROM documents LIMIT 1").fetchone()
+                if has_docs and not name.startswith("openai-"):
                     raise ConfigError(embedder_version_message(None, version))
                 conn.execute("INSERT INTO meta VALUES ('embedder_version', %s)", (version,))
             elif vrow[0] != version:

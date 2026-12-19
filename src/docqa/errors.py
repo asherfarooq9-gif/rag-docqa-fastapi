@@ -19,6 +19,11 @@ class CapacityExceeded(DocQAError):
     code = "capacity_exceeded"
 
 
+class Busy(DocQAError):
+    status_code = 429
+    code = "busy"
+
+
 class UnsupportedFileType(DocQAError):
     status_code = 415
     code = "unsupported_file_type"

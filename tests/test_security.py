@@ -130,3 +130,20 @@ def test_cli_host_override_is_detected() -> None:
 
 def test_blank_api_key_means_unset(tmp_path: Path) -> None:
     assert make(tmp_path, api_key="  ").api_key is None
+
+
+def test_header_spoofing_cannot_dodge_the_limiter_when_auth_is_off(tmp_path: Path) -> None:
+    s = make(tmp_path, rate_limit_per_minute=60, rate_limit_burst=2)
+    with TestClient(create_app(s)) as c:
+        codes = [c.get("/documents", headers={"X-API-Key": f"r{i}"}).status_code for i in range(4)]
+        assert codes == [200, 200, 429, 429]
+
+
+def test_uvicorn_host_env_is_honoured(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from docqa.main import build_app
+
+    monkeypatch.setenv("DOCQA_SQLITE_PATH", str(tmp_path / "u.db"))
+    monkeypatch.setenv("UVICORN_HOST", "0.0.0.0")  # noqa: S104
+    monkeypatch.delenv("DOCQA_API_KEY", raising=False)
+    with pytest.raises(ConfigError, match="DOCQA_API_KEY"):
+        build_app(["uvicorn"])

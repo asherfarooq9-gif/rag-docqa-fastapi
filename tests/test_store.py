@@ -104,3 +104,16 @@ def test_service_refuses_store_built_by_older_embedder_version(tmp_path) -> None
 
 def test_hashing_embedder_declares_a_version() -> None:
     assert HashingEmbedder(8).version == "2"
+
+
+def test_unstamped_openai_store_is_accepted_and_stamped(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    path = str(tmp_path / "o.db")
+    s = SQLiteStore(path)
+    emb = HashingEmbedder(8)
+    s.check_embedder("openai-x-8", 8, "1")
+    add(s, emb, "d1", ["Honey bees build wax comb."])
+    s._conn.execute("DELETE FROM meta WHERE key='embedder_version'")
+    s._conn.commit()
+    s.check_embedder("openai-x-8", 8, "1")  # vectors never depended on our tokeniser
+    assert s._meta("embedder_version") == "1"
+    s.close()

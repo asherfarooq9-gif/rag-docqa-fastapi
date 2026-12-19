@@ -1,5 +1,6 @@
 """ASGI entrypoint: `uvicorn docqa.main:app` or `python -m docqa`."""
 
+import os
 import sys
 
 from fastapi import FastAPI
@@ -20,7 +21,7 @@ def _cli_host(argv: list[str]) -> str | None:
 
 def build_app(argv: list[str] | None = None) -> FastAPI:
     cfg = Settings()
-    host = _cli_host(sys.argv if argv is None else argv)
+    host = _cli_host(sys.argv if argv is None else argv) or os.environ.get("UVICORN_HOST")
     if host:
         cfg = cfg.model_copy(update={"host": host})
     return create_app(cfg)

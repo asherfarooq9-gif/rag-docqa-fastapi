@@ -1,6 +1,7 @@
 """Turn raw bytes into located text segments (page for PDFs, heading path for Markdown)."""
 
 import json
+import logging
 import re
 import subprocess  # nosec B404  # used only to run our own PDF worker
 import sys
@@ -8,6 +9,8 @@ from dataclasses import dataclass
 
 from docqa.errors import ConfigError, UnprocessableDocument
 from docqa.models import Segment
+
+log = logging.getLogger(__name__)
 
 # Deliberately simple: a lazy group followed by optional trailers backtracks cubically on
 # long whitespace runs. The closing "#" sequence is stripped in _heading() instead.
@@ -24,7 +27,7 @@ class ParsedDocument:
 @dataclass(frozen=True)
 class PdfLimits:
     max_pages: int = 300
-    max_chars: int = 3_000_000  # extracted text, summed over all pages
+    max_chars: int = 2_000_000  # extracted text, summed over all pages
     timeout_s: float = 30.0  # wall clock for the whole extraction
     memory_mb: int = 1024  # address-space cap for the worker process
 
@@ -50,10 +53,16 @@ def parse_pdf(data: bytes, limits: PdfLimits) -> ParsedDocument:
     try:
         result = json.loads(proc.stdout)
     except ValueError:
-        # Killed (e.g. memory limit) or crashed before answering.
-        raise UnprocessableDocument(
-            "PDF could not be processed within the resource limits."
-        ) from None
+        stderr = proc.stderr.decode("utf-8", "replace")[-500:]
+        if proc.returncode < 0 or "MemoryError" in stderr:
+            # Killed by a signal or out of address space: the PDF hit our limits.
+            raise UnprocessableDocument(
+                "PDF could not be processed within the resource limits."
+            ) from None
+        # Anything else is a broken deployment (worker cannot import, unexpected exception):
+        # surface it as a server error and log the evidence instead of blaming the upload.
+        log.error("pdf worker failed", extra={"ctx": {"rc": proc.returncode, "stderr": stderr}})
+        raise ConfigError("The PDF worker failed to run.") from None
     if "error" in result:
         raise UnprocessableDocument(str(result["error"]))
     segments = [Segment(text=text, page=number) for number, text in result["pages"]]

@@ -124,7 +124,7 @@ class ApiKeyMiddleware:
         provided = _header(scope, b"x-api-key")
         authed = self._key is None or (provided is not None and keys_match(provided, self._key))
         if self._limiter is not None:
-            if authed and provided is not None:
+            if self._key is not None and authed and provided is not None:
                 client = "key:" + hashlib.sha256(provided.encode()).hexdigest()[:16]
             else:
                 peer = scope.get("client")
