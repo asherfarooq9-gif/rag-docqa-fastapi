@@ -1,0 +1,125 @@
+# docqa — document Q&A (RAG) service with citations and an "I don't know" path
+
+Upload PDF / TXT / Markdown files, then ask questions. Answers carry **citations** (chunk id, filename, page or section) and the service **refuses to answer** when retrieval finds no support, instead of guessing.
+
+It runs fully offline by default (deterministic fake embedder + extractive fake LLM) so you can clone, test and demo with no API keys. Real OpenAI / Anthropic providers are implemented but **untested here** (see [Limitations](#limitations)).
+
+## Architecture
+
+```mermaid
+flowchart LR
+  U[Client] -->|POST /documents| API[FastAPI]
+  API --> V[validate: ext, size, magic bytes, safe name]
+  V --> P[parse: PDF pages / Markdown headings / TXT]
+  P --> C[chunk: sentence-aware, token budget, overlap]
+  C --> E[Embedder interface]
+  E --> S[(VectorStore interface)]
+  S --- S1[SQLite + numpy - default]
+  S --- S2[Postgres + pgvector]
+  U -->|POST /query| API
+  API --> H[Hybrid retrieval]
+  H --> B[BM25 in-process] & S
+  B & S --> F[Reciprocal Rank Fusion] --> R[Reranker interface]
+  R --> G{support score >= threshold?}
+  G -- no --> IDK["I don't know"]
+  G -- yes --> L[LLM interface: delimited, escaped prompt]
+  L --> X[verify cited chunk ids]
+  X -->|none valid| IDK
+  X --> A[answer + citations]
+```
+
+## Quickstart
+
+```bash
+python3 -m venv .venv && . .venv/bin/activate
+pip install -r requirements-dev.txt && pip install -e . --no-deps
+python scripts/demo.py                       # offline demo on examples/
+uvicorn docqa.main:app --reload              # API on :8000, docs at /docs
+
+curl -F "file=@examples/beekeeping_basics.txt" localhost:8000/documents
+curl localhost:8000/query -H 'content-type: application/json' \
+     -d '{"question": "How much honey do bees need to survive the winter?"}'
+```
+
+Docker (verified: image builds, runs as non-root uid 10001, `/health` returns ok, container reports healthy):
+`docker compose up app`. pgvector variant: `docker compose --profile pgvector up` (compose file itself not run).
+
+## API
+
+| Method & path | Purpose | Notable statuses |
+|---|---|---|
+| `POST /documents` (multipart `file`) | Ingest a PDF/TXT/MD | 201; 409 duplicate (same SHA-256); 413 too large; 415 bad type/content; 422 unreadable/empty/encrypted |
+| `GET /documents` | List documents | 200 |
+| `DELETE /documents/{id}` | Remove doc + its chunks | 204; 404; 422 malformed id |
+| `POST /query` `{"question", "top_k"?}` | Answer with citations | 200 (check `answerable`); 422 invalid body; 502 provider failure |
+| `GET /health` | Liveness + active providers | 200 |
+
+Example answer (real output, offline providers):
+
+```json
+{"answerable": true,
+ "answer": "Bees need about twenty kilograms of honey to survive the winter, so the beekeeper must leave enough behind. [f7a20dc9bc06:3]",
+ "confidence": 0.833, "reason": null,
+ "citations": [{"chunk_id": "f7a20dc9bc06:3", "filename": "beekeeping_basics.txt", "page": null, "section": null, "...": "..."}]}
+```
+Refusal: `{"answerable": false, "answer": "I don't know based on the uploaded documents.", "reason": "low_retrieval_confidence", "citations": []}`.
+
+## Configuration (env, prefix `DOCQA_`; see `.env.example`)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `EMBEDDING_PROVIDER` | `hashing` | `hashing` (offline, lexical) or `openai` |
+| `LLM_PROVIDER` | `extractive` | `extractive` (offline), `anthropic`, `openai` |
+| `STORE` | `sqlite` | `sqlite` or `pgvector` (`DATABASE_URL`) |
+| `SQLITE_PATH` | `data/docqa.sqlite3` | SQLite file |
+| `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | – | Standard vendor variable names |
+| `ANTHROPIC_MODEL` / `OPENAI_MODEL` | `claude-sonnet-5-5` / `gpt-4o-mini` | Model ids (check they exist for your account) |
+| `OPENAI_EMBEDDING_MODEL` / `_DIM` | `text-embedding-3-small` / `1536` | Dim must match the model |
+| `MAX_UPLOAD_BYTES`, `MAX_PDF_PAGES` | 10 MiB, 300 | Upload limits |
+| `CHUNK_TOKENS`, `CHUNK_OVERLAP` | 180, 30 | Chunk size/overlap (approximate tokens) |
+| `TOP_K`, `CANDIDATE_K` | 4, 20 | Final passages / per-retriever candidates |
+| `MIN_CONFIDENCE` | 0.3 | Support-score threshold below which we say "I don't know" |
+
+Switching embedder on an existing store is refused at startup (vectors from different models are not comparable).
+
+## Development
+
+```bash
+ruff check . && ruff format --check . && mypy        # lint + strict types on src
+pytest --cov=docqa                                   # tests
+bandit -r src && pip-audit -r requirements.txt       # security
+# pgvector integration test (needs a DISPOSABLE Postgres with the vector extension):
+DOCQA_TEST_DATABASE_URL=postgresql://docqa:docqa@localhost:5432/docqa pytest tests/test_pgvector_store.py
+```
+
+## Measured results (offline providers, this repo's tests, one run)
+
+* Tests: 61 pass + 1 pgvector integration test. Coverage 88% without Postgres, **95% with it** (`llm.py` real-provider paths are partly unexecuted; `main.py` is a 2-line entrypoint).
+* Ruff, mypy (strict), bandit: clean. `pip-audit -r requirements.txt`: no known vulnerabilities (at time of run).
+* **Retrieval recall** on `examples/` (3 docs → 16 chunks at 50-token chunks; 10 hand-written questions; hit = a retrieved chunk contains the gold sentence fragment):
+
+  | | k=1 | k=3 |
+  |---|---|---|
+  | BM25 only | 1.00 | 1.00 |
+  | Vector only (hashing) | 0.80 | 0.90 |
+  | Hybrid (RRF + overlap rerank) — what ships | 0.90 | 1.00 |
+
+  **Caveat:** 16 chunks and questions I wrote while looking at the corpus. This is a regression guard, not a benchmark; it cannot show how the system behaves on real data, and it does *not* show hybrid beating BM25 (here BM25 alone was better at k=1). The hashing embedder is purely lexical, so "vector" and "BM25" are two views of word overlap, not keyword vs semantic. Only the hybrid row is asserted in tests; the other two rows were a one-off ablation script.
+* Refusal check: 3 off-topic questions are all refused; 10/10 answerable questions were answered. The threshold (0.3) was chosen after looking at these same questions, so that number is optimistic.
+* Postgres 16 + pgvector (apt, local): the pgvector integration test passes and `scripts/demo.py` gives the same answers with `DOCQA_STORE=pgvector`. Not run: the docker-compose pgvector profile and the CI workflow.
+* No latency or throughput benchmarks were run; none are claimed.
+
+## Limitations
+
+* **Hashing embedder is lexical** — no synonyms or semantics; far weaker than a real embedding model. It exists for offline tests/demos.
+* **Real providers are untested here** (no network to OpenAI/Anthropic in the build sandbox): `OpenAIEmbedder`, `OpenAILLM`, `AnthropicLLM` are covered only by stub-client unit tests of request shape. They need your API key and a first real run.
+* **Confidence gate is lexical** (fraction of question terms present in the best chunk). It refuses well-paraphrased questions that share few words with the text, and it **can be fooled by partly on-topic nonsense** (e.g. "capital of beekeeping" scores 0.5 and passes). Not calibrated; tuned on a tiny set.
+* Prompt-injection defences (escaping, delimiters, system rules, citation verification) reduce risk, **do not eliminate it**, and were not tested against a live LLM. The extractive fake can quote injected text verbatim (it never obeys it).
+* Brute-force vector search and an in-process BM25 index: fine to ~10^5 chunks, rebuilt per process after each change; no ANN index, no incremental BM25. BM25Okapi gives zero weight to a term present in half of a 2-chunk corpus (idf=0) — irrelevant at real sizes, visible in toy tests.
+* Token counts are an approximation (word/punctuation count), not a model tokenizer.
+* PDFs: text layer only (no OCR, no table/column handling); encrypted PDFs rejected. No auth, rate limiting, or multi-tenant isolation. Starlette spools upload bodies before our size check on chunked requests — put a reverse-proxy body limit in front in production.
+* English-centric stopwords/stemmer.
+
+## What I would do next
+
+Evaluate with real embeddings + a real LLM on a public QA set (a few hundred questions) with a faithfulness check; a cross-encoder reranker; calibrated confidence (score distributions or an NLI check on the answer); auth + per-user collections; background ingestion; OCR; HNSW index for pgvector.

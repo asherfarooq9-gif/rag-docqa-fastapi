@@ -1,0 +1,13 @@
+# Direct runtime dependencies, pinned to the versions tested (transitive deps float).
+fastapi==0.168.3
+uvicorn==0.58.0
+pydantic-settings==2.16.4
+pypdf==7.4.1
+rank-bm25==0.2.2
+numpy==2.5.5
+python-multipart==0.0.37
+openai==3.74.1
+anthropic==2.23.0
+psycopg==3.3.10
+psycopg-binary==3.3.10
+pgvector==0.5.1

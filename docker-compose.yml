@@ -1,0 +1,35 @@
+# Default: app with SQLite (no extra services).  `docker compose up app`
+# pgvector option: `docker compose --profile pgvector up`
+services:
+  app:
+    build: .
+    ports: ["8000:8000"]
+    env_file: [{ path: .env, required: false }]
+    volumes: ["docqa-data:/data"]
+
+  app-pgvector:
+    profiles: ["pgvector"]
+    build: .
+    ports: ["8001:8000"]
+    env_file: [{ path: .env, required: false }]
+    environment:
+      DOCQA_STORE: pgvector
+      DOCQA_DATABASE_URL: postgresql://docqa:docqa@db:5432/docqa
+    depends_on:
+      db: { condition: service_healthy }
+
+  db:
+    profiles: ["pgvector"]
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: docqa
+      POSTGRES_PASSWORD: docqa   # local development only
+      POSTGRES_DB: docqa
+    ports: ["5432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U docqa"]
+      interval: 5s
+      retries: 10
+
+volumes:
+  docqa-data:
