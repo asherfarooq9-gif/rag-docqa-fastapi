@@ -73,7 +73,8 @@ Refusal: `{"answerable": false, "answer": "I don't know based on the uploaded do
 |---|---|---|
 | `EMBEDDING_PROVIDER` | `hashing` | `hashing` (offline, lexical) or `openai` |
 | `LLM_PROVIDER` | `extractive` | `extractive` (offline), `anthropic`, `openai` |
-| `STORE` | `sqlite` | `sqlite` or `pgvector` (`DATABASE_URL`) |
+| `STORE` | `sqlite` | `sqlite` or `pgvector` (needs `DATABASE_URL`; no default credentials) |
+| `POSTGRES_PASSWORD` | – | Compose only: required by the `pgvector` profile (URL-safe chars) |
 | `SQLITE_PATH` | `data/docqa.sqlite3` | SQLite file |
 | `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | – | Standard vendor variable names |
 | `ANTHROPIC_MODEL` / `OPENAI_MODEL` | `claude-sonnet-5-5` / `gpt-4o-mini` | Model ids (check they exist for your account) |
@@ -101,7 +102,7 @@ ruff check . && ruff format --check . && mypy        # lint + strict types on sr
 pytest --cov=docqa                                   # tests
 bandit -r src && pip-audit -r requirements.txt       # security
 # pgvector integration test (needs a DISPOSABLE Postgres with the vector extension):
-DOCQA_TEST_DATABASE_URL=postgresql://docqa:docqa@localhost:5432/docqa pytest tests/test_pgvector_store.py
+DOCQA_TEST_DATABASE_URL=postgresql://<user>:<password>@localhost:5432/<db> pytest tests/test_pgvector_store.py
 ```
 
 ## Measured results (offline providers, this repo's tests, one run)

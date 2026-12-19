@@ -1,18 +1,27 @@
 """Postgres + pgvector store.
 
-STATUS: implemented against psycopg 3 / pgvector-python docs; exercised only by the
-integration test in tests/test_pgvector_store.py, which runs when DOCQA_TEST_DATABASE_URL
-points at a Postgres with the pgvector extension and is skipped otherwise.
+One long-lived autocommit connection, guarded by a lock, that is transparently re-opened
+(once per call) when the server went away, e.g. after a database restart. Chunk rows are
+inserted with a single executemany (pipelined by psycopg 3) inside one transaction.
+
+Exercised by tests/test_pgvector_store.py, which runs when DOCQA_TEST_DATABASE_URL points at
+a DISPOSABLE Postgres with the pgvector extension and is skipped otherwise.
 """
 
+import logging
 import threading
-from typing import Any
+from collections.abc import Callable
+from typing import Any, TypeVar
 
 import numpy as np
 
 from docqa.embeddings import Vectors
 from docqa.errors import ConfigError, DuplicateDocument
 from docqa.models import ChunkRecord, DocumentRecord
+
+log = logging.getLogger(__name__)
+T = TypeVar("T")
+_CONNECT_TIMEOUT_S = 10
 
 # Complete literal statements (no string building) so static analysers can verify them.
 _SELECT_CHUNKS = (
@@ -27,44 +36,84 @@ _SELECT_DOCS = (
 class PgVectorStore:
     def __init__(self, url: str, dim: int) -> None:
         import psycopg
-        from pgvector.psycopg import register_vector
 
+        self._url = url
         self._lock = threading.RLock()
         self._dim = dim
+        self._conn: Any = None
         # Extension must exist before register_vector can look up the type.
-        with psycopg.connect(url, autocommit=True) as boot:
+        with psycopg.connect(url, autocommit=True, connect_timeout=_CONNECT_TIMEOUT_S) as boot:
             boot.execute("CREATE EXTENSION IF NOT EXISTS vector")
-        self._conn: Any = psycopg.connect(url, autocommit=True)
-        register_vector(self._conn)
-        self._conn.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
-        self._conn.execute(
+        self._call(self._create_schema)
+
+    def _connect(self) -> Any:
+        import psycopg
+        from pgvector.psycopg import register_vector
+
+        conn = psycopg.connect(self._url, autocommit=True, connect_timeout=_CONNECT_TIMEOUT_S)
+        register_vector(conn)
+        return conn
+
+    def _call(self, fn: Callable[[Any], T]) -> T:
+        """Run fn(conn); if the connection is dead (DB restart, idle kill), reconnect and retry
+        once. Every statement here either is read-only or runs in a transaction that was rolled
+        back with the connection, so one retry cannot double-apply it."""
+        import psycopg
+
+        with self._lock:
+            for attempt in (0, 1):
+                try:
+                    if self._conn is None or self._conn.closed:
+                        self._conn = self._connect()
+                    return fn(self._conn)
+                except (psycopg.OperationalError, psycopg.InterfaceError):
+                    if self._conn is not None:
+                        try:
+                            self._conn.close()
+                        except Exception:  # already broken: nothing to salvage
+                            log.debug("closing broken connection failed", exc_info=True)
+                    self._conn = None
+                    if attempt:
+                        raise
+                    log.warning("pgvector connection lost; reconnecting")
+            raise AssertionError("unreachable")  # pragma: no cover
+
+    def _create_schema(self, conn: Any) -> None:
+        conn.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+        conn.execute(
             "CREATE TABLE IF NOT EXISTS documents (id TEXT PRIMARY KEY, filename TEXT NOT NULL,"
             " content_type TEXT NOT NULL, sha256 TEXT NOT NULL UNIQUE, num_chunks INT NOT NULL,"
             " num_pages INT, created_at TEXT NOT NULL)"
         )
-        self._conn.execute(
+        conn.execute(
             "CREATE TABLE IF NOT EXISTS chunks (id TEXT PRIMARY KEY,"
             " doc_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,"
             " ordinal INT NOT NULL, text TEXT NOT NULL, page INT, section TEXT,"
-            f" embedding vector({int(dim)}) NOT NULL)"  # int() - never interpolate raw input
+            f" embedding vector({int(self._dim)}) NOT NULL)"  # int() - never interpolate raw input
         )
 
     def check_embedder(self, name: str, dim: int) -> None:
-        with self._lock:
-            row = self._conn.execute("SELECT value FROM meta WHERE key='embedder'").fetchone()
-            ident = f"{name}|{dim}"
+        ident = f"{name}|{dim}"
+
+        def run(conn: Any) -> None:
+            row = conn.execute("SELECT value FROM meta WHERE key='embedder'").fetchone()
             if row is None:
-                self._conn.execute("INSERT INTO meta VALUES ('embedder', %s)", (ident,))
+                conn.execute("INSERT INTO meta VALUES ('embedder', %s)", (ident,))
             elif row[0] != ident:
                 raise ConfigError(f"Store built with embedder '{row[0]}', configured '{ident}'.")
 
+        self._call(run)
+
     def revision(self) -> int:
-        with self._lock:
-            row = self._conn.execute("SELECT value FROM meta WHERE key='revision'").fetchone()
+        def run(conn: Any) -> int:
+            row = conn.execute("SELECT value FROM meta WHERE key='revision'").fetchone()
             return int(row[0]) if row else 0
 
-    def _bump(self) -> None:
-        self._conn.execute(
+        return self._call(run)
+
+    @staticmethod
+    def _bump(conn: Any) -> None:
+        conn.execute(
             "INSERT INTO meta VALUES ('revision', '1') ON CONFLICT (key) DO UPDATE "
             "SET value = (meta.value::int + 1)::text"
         )
@@ -75,66 +124,76 @@ class PgVectorStore:
         import psycopg.errors
 
         try:
-            self._insert_document(doc, chunks, vectors)
+            self._call(lambda conn: self._insert_document(conn, doc, chunks, vectors))
         except psycopg.errors.UniqueViolation as exc:  # concurrent upload of the same bytes
             raise DuplicateDocument("This exact file has already been uploaded.") from exc
 
     def _insert_document(
-        self, doc: DocumentRecord, chunks: list[ChunkRecord], vectors: Vectors
+        self, conn: Any, doc: DocumentRecord, chunks: list[ChunkRecord], vectors: Vectors
     ) -> None:
-        with self._lock, self._conn.transaction():
-            self._conn.execute(
+        rows = [
+            (c.id, c.doc_id, c.ordinal, c.text, c.page, c.section,
+             np.asarray(vectors[i], dtype=np.float32))
+            for i, c in enumerate(chunks)
+        ]  # fmt: skip
+        with conn.transaction():
+            conn.execute(
                 "INSERT INTO documents (id, filename, content_type, sha256, num_chunks, num_pages, "
                 "created_at) VALUES (%s,%s,%s,%s,%s,%s,%s)",
                 (doc.id, doc.filename, doc.content_type, doc.sha256, doc.num_chunks,
                  doc.num_pages, doc.created_at),
             )  # fmt: skip
-            for i, c in enumerate(chunks):
-                self._conn.execute(
+            with conn.cursor() as cur:
+                cur.executemany(
                     "INSERT INTO chunks (id, doc_id, ordinal, text, page, section, embedding)"
                     " VALUES (%s,%s,%s,%s,%s,%s,%s)",
-                    (c.id, c.doc_id, c.ordinal, c.text, c.page, c.section,
-                     np.asarray(vectors[i], dtype=np.float32)),
-                )  # fmt: skip
-            self._bump()
+                    rows,
+                )
+            self._bump(conn)
 
     def delete_document(self, doc_id: str) -> bool:
-        with self._lock, self._conn.transaction():
-            cur = self._conn.execute("DELETE FROM documents WHERE id=%s", (doc_id,))
-            if cur.rowcount:
-                self._bump()
-            return bool(cur.rowcount)
+        def run(conn: Any) -> bool:
+            with conn.transaction():
+                cur = conn.execute("DELETE FROM documents WHERE id=%s", (doc_id,))
+                if cur.rowcount:
+                    self._bump(conn)
+                return bool(cur.rowcount)
+
+        return self._call(run)
 
     def list_documents(self) -> list[DocumentRecord]:
-        with self._lock:
-            rows = self._conn.execute(_SELECT_DOCS + "ORDER BY created_at, id").fetchall()
+        rows = self._call(
+            lambda conn: conn.execute(_SELECT_DOCS + "ORDER BY created_at, id").fetchall()
+        )
         return [DocumentRecord(*r) for r in rows]
 
     def find_by_hash(self, sha256: str) -> DocumentRecord | None:
-        with self._lock:
-            row = self._conn.execute(
-                _SELECT_DOCS + "WHERE sha256=%s",
-                (sha256,),
-            ).fetchone()
+        row = self._call(
+            lambda conn: conn.execute(_SELECT_DOCS + "WHERE sha256=%s", (sha256,)).fetchone()
+        )
         return None if row is None else DocumentRecord(*row)
 
     def all_chunks(self) -> list[ChunkRecord]:
-        with self._lock:
-            rows = self._conn.execute(_SELECT_CHUNKS + "ORDER BY c.doc_id, c.ordinal").fetchall()
+        rows = self._call(
+            lambda conn: conn.execute(_SELECT_CHUNKS + "ORDER BY c.doc_id, c.ordinal").fetchall()
+        )
         return [ChunkRecord(*r) for r in rows]
 
     def vector_search(self, query: Vectors, k: int) -> list[tuple[ChunkRecord, float]]:
         vec = np.asarray(query, dtype=np.float32)
-        with self._lock:
-            rows = self._conn.execute(
+        rows = self._call(
+            lambda conn: conn.execute(
                 "SELECT c.id, c.doc_id, c.ordinal, c.text, c.page, c.section, d.filename, "
                 "1 - (c.embedding <=> %s) AS cos "
                 "FROM chunks c JOIN documents d ON d.id=c.doc_id "
                 "ORDER BY c.embedding <=> %s LIMIT %s",
                 (vec, vec, k),
             ).fetchall()
+        )
         return [(ChunkRecord(*r[:7]), float(r[7])) for r in rows]
 
     def close(self) -> None:
         with self._lock:
-            self._conn.close()
+            if self._conn is not None:
+                self._conn.close()
+                self._conn = None

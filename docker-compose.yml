@@ -18,7 +18,9 @@ services:
     env_file: [{ path: .env, required: false }]
     environment:
       DOCQA_STORE: pgvector
-      DOCQA_DATABASE_URL: postgresql://docqa:docqa@db:5432/docqa
+      # No default password in the repo: set POSTGRES_PASSWORD in .env (URL-safe chars only,
+      # e.g. `python -c "import secrets; print(secrets.token_hex(24))"`).
+      DOCQA_DATABASE_URL: postgresql://docqa:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/docqa
     depends_on:
       db: { condition: service_healthy }
 
@@ -27,7 +29,7 @@ services:
     image: pgvector/pgvector:pg16
     environment:
       POSTGRES_USER: docqa
-      POSTGRES_PASSWORD: docqa   # local development only
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: docqa
     ports: ["127.0.0.1:5432:5432"]
     healthcheck:

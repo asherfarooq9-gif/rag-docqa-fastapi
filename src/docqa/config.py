@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     store: Literal["sqlite", "pgvector"] = "sqlite"
 
     sqlite_path: str = "data/docqa.sqlite3"
-    database_url: str = "postgresql://docqa:docqa@localhost:5432/docqa"
+    database_url: str | None = None  # required for the pgvector store; no default credentials
 
     openai_api_key: SecretStr | None = Field(
         default=None, validation_alias=AliasChoices("OPENAI_API_KEY", "DOCQA_OPENAI_API_KEY")

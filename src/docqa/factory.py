@@ -2,6 +2,7 @@
 
 from docqa.config import Settings
 from docqa.embeddings import Embedder, HashingEmbedder, OpenAIEmbedder
+from docqa.errors import ConfigError
 from docqa.llm import LLM, AnthropicLLM, ExtractiveLLM, OpenAILLM
 from docqa.stores.base import VectorStore
 
@@ -34,6 +35,9 @@ def build_llm(s: Settings) -> LLM:
 def build_store(s: Settings, dim: int) -> VectorStore:
     if s.store == "pgvector":
         from docqa.stores.pgvector_store import PgVectorStore
+
+        if not s.database_url:
+            raise ConfigError("DOCQA_DATABASE_URL is required when DOCQA_STORE=pgvector.")
 
         return PgVectorStore(s.database_url, dim)
     from pathlib import Path
