@@ -78,12 +78,13 @@ class AnswerService:
         raw = self._llm.answer(question, passages)
         by_id = {p.chunk.id: p for p in passages}
         cited = list(dict.fromkeys(cid for cid in _CITE_RE.findall(raw) if cid in by_id))
-        if not raw or raw.rstrip(".").lower() == "i don't know" or not cited:
+        if not raw:
+            return self._idk(confidence, "empty_answer")
+        if raw.rstrip(".").strip().lower() == "i don't know":
+            return self._idk(confidence, "model_declined")
+        if not cited:
             # An answer with no verifiable citation is treated as unsupported.
-            reason = "model_declined" if raw else "empty_answer"
-            if raw and "i don't know" not in raw.lower():
-                reason = "no_valid_citations"
-            return self._idk(confidence, reason)
+            return self._idk(confidence, "no_valid_citations")
         return QueryResult(
             answerable=True, answer=raw, confidence=confidence,
             citations=[_citation(by_id[cid]) for cid in cited],
