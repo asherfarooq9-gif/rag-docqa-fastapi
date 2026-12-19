@@ -5,6 +5,7 @@ import time
 from docqa.chunking import chunk_segment
 from docqa.models import Segment
 from docqa.parsing import parse_markdown
+from docqa.text import terms
 from docqa.uploads import validate_upload
 
 
@@ -31,3 +32,9 @@ def test_long_filename_keeps_extension() -> None:
     assert up.kind == "pdf"
     assert up.filename.endswith(".pdf")
     assert len(up.filename) <= 120
+
+
+def test_terms_keep_non_ascii_words() -> None:
+    assert terms("Привет мир") == ["привет", "мир"]
+    assert terms("café") == ["café"]
+    assert terms("北京") == ["北京"]

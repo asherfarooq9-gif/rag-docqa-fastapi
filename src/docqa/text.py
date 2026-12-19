@@ -11,7 +11,7 @@ Two deliberately different notions of "token":
 import re
 
 _TOKEN_RE = re.compile(r"\w+|[^\w\s]")
-_WORD_RE = re.compile(r"[a-z0-9]+")
+_WORD_RE = re.compile(r"[^\W_]+")  # any Unicode letter/digit run
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
 
 _STOPWORD_TEXT = (
@@ -37,7 +37,7 @@ def stem(word: str) -> str:
 
 
 def terms(text: str) -> list[str]:
-    return [stem(w) for w in _WORD_RE.findall(text.lower()) if w not in STOPWORDS]
+    return [stem(w) for w in _WORD_RE.findall(text.casefold()) if w not in STOPWORDS]
 
 
 def split_sentences(text: str) -> list[str]:
