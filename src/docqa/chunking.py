@@ -19,12 +19,28 @@ class Piece:
     section: str | None
 
 
+_MAX_WORD_CHARS = 100
+
+
+def _break_word(words: list[str]) -> list[str]:
+    """Cut absurdly long words (e.g. a 10 MB run with no whitespace, which count_tokens sees
+    as one token) so no chunk, and no LLM prompt built from it, can be unbounded."""
+    out: list[str] = []
+    for w in words:
+        if len(w) > _MAX_WORD_CHARS:
+            step = _MAX_WORD_CHARS
+            out.extend(w[i : i + step] for i in range(0, len(w), step))
+        else:
+            out.append(w)
+    return out
+
+
 def _split_long(sentence: str, max_tokens: int) -> list[str]:
     """Hard-split an over-long sentence on word boundaries."""
     parts: list[str] = []
     cur: list[str] = []
     cur_tok = 0
-    for word in sentence.split():
+    for word in _break_word(sentence.split()):
         n = count_tokens(word)
         if cur and cur_tok + n > max_tokens:
             parts.append(" ".join(cur))
@@ -41,7 +57,7 @@ def _units(text: str, max_tokens: int) -> list[tuple[str, int]]:
     for paragraph in text.split("\n\n"):
         for sentence in split_sentences(paragraph):
             n = count_tokens(sentence)
-            if n <= max_tokens:
+            if n <= max_tokens and len(sentence) <= max_tokens * _MAX_WORD_CHARS:
                 units.append((sentence, n))
             else:
                 units.extend((p, count_tokens(p)) for p in _split_long(sentence, max_tokens))
