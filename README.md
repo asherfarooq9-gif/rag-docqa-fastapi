@@ -78,7 +78,8 @@ Refusal: `{"answerable": false, "answer": "I don't know based on the uploaded do
 | `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | – | Standard vendor variable names |
 | `ANTHROPIC_MODEL` / `OPENAI_MODEL` | `claude-sonnet-5-5` / `gpt-4o-mini` | Model ids (check they exist for your account) |
 | `OPENAI_EMBEDDING_MODEL` / `_DIM` | `text-embedding-3-small` / `1536` | Dim must match the model |
-| `MAX_UPLOAD_BYTES`, `MAX_PDF_PAGES` | 10 MiB, 300 | Upload limits |
+| `MAX_UPLOAD_BYTES`, `MAX_PDF_PAGES` | 10 MiB, 300 | Upload limits (counted as bytes stream in, so chunked requests cannot bypass them) |
+| `MAX_JSON_BODY_BYTES` | 65536 | Body cap for every non-upload route |
 | `CHUNK_TOKENS`, `CHUNK_OVERLAP` | 180, 30 | Chunk size/overlap (approximate tokens) |
 | `TOP_K`, `CANDIDATE_K` | 4, 20 | Final passages / per-retriever candidates |
 | `MIN_CONFIDENCE` | 0.3 | Support-score threshold below which we say "I don't know" |
@@ -126,7 +127,7 @@ DOCQA_TEST_DATABASE_URL=postgresql://docqa:docqa@localhost:5432/docqa pytest tes
 * Prompt-injection defences (escaping, delimiters, system rules, citation verification) reduce risk, **do not eliminate it**, and were not tested against a live LLM. The extractive fake can quote injected text verbatim (it never obeys it).
 * Brute-force vector search and an in-process BM25 index: fine to ~10^5 chunks, rebuilt per process after each change; no ANN index, no incremental BM25. BM25Okapi gives zero weight to a term present in half of a 2-chunk corpus (idf=0) — irrelevant at real sizes, visible in toy tests.
 * Token counts are an approximation (word/punctuation count), not a model tokenizer.
-* PDFs: text layer only (no OCR, no table/column handling); encrypted PDFs rejected. Single shared API key (no users, no multi-tenant isolation); rate limiting is per process. Starlette spools upload bodies before our size check on chunked requests — put a reverse-proxy body limit in front in production.
+* PDFs: text layer only (no OCR, no table/column handling); encrypted PDFs rejected. Single shared API key (no users, no multi-tenant isolation); rate limiting is per process.
 * English-centric stopwords/stemmer.
 
 ## What I would do next

@@ -144,3 +144,71 @@ class ApiKeyMiddleware:
             )  # fmt: skip
             return
         await self.app(scope, receive, send)
+
+
+class _BodyTooLarge(Exception):
+    pass
+
+
+class BodyLimitMiddleware:
+    """Reject over-limit bodies while they stream, before Starlette parses/spools them.
+
+    The Content-Length header is only an early exit; chunked requests carry none, so the
+    authoritative check counts bytes as they arrive. On overflow the app is fed a disconnect
+    (it stops reading), anything it tries to answer is dropped, and we send the 413.
+    """
+
+    def __init__(
+        self, app: ASGIApp, upload_path: str, upload_limit: int, default_limit: int
+    ) -> None:
+        self.app = app
+        self._upload_path = upload_path
+        self._upload_limit = upload_limit
+        self._default_limit = default_limit
+
+    def _limit(self, scope: Scope) -> int:
+        is_upload = scope["method"] == "POST" and scope["path"] == self._upload_path
+        return self._upload_limit if is_upload else self._default_limit
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        limit = self._limit(scope)
+        declared = _header(scope, b"content-length")
+        if declared and declared.isdigit() and int(declared) > limit:
+            await self._reject(send, limit)
+            return
+        received = 0
+        exceeded = False
+
+        async def counting_receive() -> Message:
+            nonlocal received, exceeded
+            if exceeded:
+                return {"type": "http.disconnect"}
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > limit:
+                    exceeded = True
+                    return {"type": "http.disconnect"}
+            return message
+
+        async def guarded_send(message: Message) -> None:
+            if not exceeded:
+                await send(message)
+
+        try:
+            await self.app(scope, counting_receive, guarded_send)
+        except Exception:
+            if not exceeded:
+                raise
+        if exceeded:
+            await self._reject(send, limit)
+
+    @staticmethod
+    async def _reject(send: Send, limit: int) -> None:
+        await send_json(
+            send, 413, "upload_too_large", f"Request body exceeds the {limit} byte limit.",
+            [(b"connection", b"close")],
+        )  # fmt: skip

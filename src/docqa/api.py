@@ -16,7 +16,7 @@ from docqa.config import Settings
 from docqa.errors import DocQAError, UploadTooLarge
 from docqa.logging_config import configure_logging
 from docqa.models import DocumentRecord
-from docqa.security import ApiKeyMiddleware, TokenBucketLimiter
+from docqa.security import ApiKeyMiddleware, BodyLimitMiddleware, TokenBucketLimiter
 from docqa.service import DocQAService
 
 log = logging.getLogger(__name__)
@@ -65,6 +65,13 @@ def create_app(settings: Settings | None = None, service: DocQAService | None = 
         else None
     )
     key = cfg.api_key.get_secret_value() if cfg.api_key else None
+    # Added first = innermost: auth/rate limiting answer before any body byte is read.
+    app.add_middleware(
+        BodyLimitMiddleware,
+        upload_path="/documents",
+        upload_limit=cfg.max_upload_bytes + _MULTIPART_OVERHEAD,
+        default_limit=cfg.max_json_body_bytes,
+    )
     app.add_middleware(ApiKeyMiddleware, api_key=key, limiter=limiter)
 
     @app.exception_handler(DocQAError)
