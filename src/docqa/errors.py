@@ -12,6 +12,13 @@ class UploadTooLarge(DocQAError):
     code = "upload_too_large"
 
 
+class CapacityExceeded(DocQAError):
+    """Per-document chunk cap, store-wide chunk cap or per-request embedding budget."""
+
+    status_code = 413
+    code = "capacity_exceeded"
+
+
 class UnsupportedFileType(DocQAError):
     status_code = 415
     code = "unsupported_file_type"

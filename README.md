@@ -79,6 +79,8 @@ Refusal: `{"answerable": false, "answer": "I don't know based on the uploaded do
 | `ANTHROPIC_MODEL` / `OPENAI_MODEL` | `claude-sonnet-5-5` / `gpt-4o-mini` | Model ids (check they exist for your account) |
 | `OPENAI_EMBEDDING_MODEL` / `_DIM` | `text-embedding-3-small` / `1536` | Dim must match the model |
 | `MAX_UPLOAD_BYTES`, `MAX_PDF_PAGES` | 10 MiB, 300 | Upload limits (counted as bytes stream in, so chunked requests cannot bypass them) |
+| `MAX_CHUNKS_PER_DOC`, `MAX_TOTAL_CHUNKS` | 2000, 50000 | Chunk caps per document / whole store (413 `capacity_exceeded`) |
+| `MAX_EMBED_CHARS_PER_REQUEST` | 2000000 | Max characters sent to the embedder per upload; checked before any embedding call |
 | `MAX_JSON_BODY_BYTES` | 65536 | Body cap for every non-upload route |
 | `CHUNK_TOKENS`, `CHUNK_OVERLAP` | 180, 30 | Chunk size/overlap (approximate tokens) |
 | `TOP_K`, `CANDIDATE_K` | 4, 20 | Final passages / per-retriever candidates |

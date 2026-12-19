@@ -6,10 +6,15 @@ import uuid
 from datetime import UTC, datetime
 
 from docqa.answering import AnswerService, QueryResult
-from docqa.chunking import chunk_segments
+from docqa.chunking import Piece, chunk_segments
 from docqa.config import Settings
 from docqa.embeddings import Embedder
-from docqa.errors import DocumentNotFound, DuplicateDocument, UnprocessableDocument
+from docqa.errors import (
+    CapacityExceeded,
+    DocumentNotFound,
+    DuplicateDocument,
+    UnprocessableDocument,
+)
 from docqa.factory import build_embedder, build_llm, build_store
 from docqa.llm import LLM
 from docqa.models import ChunkRecord, DocumentRecord
@@ -50,6 +55,7 @@ class DocQAService:
         )
         if not pieces:
             raise UnprocessableDocument("No text could be extracted.")
+        self._check_capacity(pieces)
         doc_id = uuid.uuid4().hex[:12]
         chunks = [
             ChunkRecord(f"{doc_id}:{i}", doc_id, i, p.text, p.page, p.section, upload.filename)
@@ -63,6 +69,27 @@ class DocQAService:
         self.store.add_document(doc, chunks, vectors)
         log.info("ingested", extra={"ctx": {"doc_id": doc_id, "chunks": len(chunks)}})
         return doc
+
+    def _check_capacity(self, pieces: list[Piece]) -> None:
+        """Runs before any embedding call, so a rejected upload spends no provider tokens."""
+        cfg = self.settings
+        if len(pieces) > cfg.max_chunks_per_doc:
+            raise CapacityExceeded(
+                f"Document produces {len(pieces)} chunks; the limit is {cfg.max_chunks_per_doc} "
+                "per document (DOCQA_MAX_CHUNKS_PER_DOC)."
+            )
+        chars = sum(len(p.text) for p in pieces)
+        if chars > cfg.max_embed_chars_per_request:
+            raise CapacityExceeded(
+                f"Embedding {chars} characters exceeds the per-request budget of "
+                f"{cfg.max_embed_chars_per_request} (DOCQA_MAX_EMBED_CHARS_PER_REQUEST)."
+            )
+        existing = sum(d.num_chunks for d in self.store.list_documents())
+        if existing + len(pieces) > cfg.max_total_chunks:
+            raise CapacityExceeded(
+                f"Store holds {existing} chunks; adding {len(pieces)} would exceed the limit of "
+                f"{cfg.max_total_chunks} (DOCQA_MAX_TOTAL_CHUNKS). Delete documents first."
+            )
 
     def delete(self, doc_id: str) -> None:
         if not self.store.delete_document(doc_id):
