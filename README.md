@@ -114,7 +114,7 @@ DOCQA_TEST_DATABASE_URL=postgresql://<user>:<password>@localhost:5432/<db> pytes
 
 ## Measured results (offline providers, this repo's tests, one run)
 
-* Tests (after hardening, one run): **126 pass with a local Postgres 16 + pgvector** (the pgvector tests, including connection-loss reconnect, run for real); 121 pass + 5 skipped without Postgres. Coverage 93% with Postgres, 88% without (`pdf_worker.py` runs in a child process so the line coverage tool does not see it; `llm.py` real-provider paths are partly unexecuted; `main.py` and `__main__.py` are entrypoints).
+* Tests (after hardening, one run): **132 pass with a local Postgres 16 + pgvector** (the pgvector tests, including connection-loss reconnect, run for real); 127 pass + 5 skipped without Postgres. Coverage 93% with Postgres, 88% without (`pdf_worker.py` runs in a child process so the line coverage tool does not see it; `llm.py` real-provider paths are partly unexecuted; `main.py` and `__main__.py` are entrypoints).
 * Ruff, ruff format, mypy (strict), bandit: clean. `pip-audit -r requirements.txt`: no known vulnerabilities (at time of run).
 * **Retrieval recall** on `examples/` (3 docs → 16 chunks at 50-token chunks; 10 hand-written questions; hit = a retrieved chunk contains the gold sentence fragment):
 
