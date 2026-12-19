@@ -54,10 +54,13 @@ def create_app(settings: Settings | None = None, service: DocQAService | None = 
 
     @app.exception_handler(DocQAError)
     async def handle_domain_error(_: Request, exc: DocQAError) -> JSONResponse:
+        detail = str(exc)
         if exc.status_code >= 500:
+            # Provider/config messages can echo upstream errors or settings: log, don't return.
             log.error("request failed", exc_info=exc)
+            detail = "The server could not complete the request."
         return JSONResponse(
-            status_code=exc.status_code, content={"error": exc.code, "detail": str(exc)}
+            status_code=exc.status_code, content={"error": exc.code, "detail": detail}
         )
 
     def svc(request: Request) -> DocQAService:

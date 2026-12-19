@@ -68,3 +68,20 @@ def test_traversal_filename_is_sanitised(client: TestClient) -> None:
     r = _upload(client, "../../etc/evil.txt", b"harmless text about rivers")
     assert r.status_code == 201
     assert r.json()["filename"] == "evil.txt"
+
+
+def test_provider_errors_do_not_leak_details(settings: Settings) -> None:
+    from docqa.api import create_app
+    from docqa.errors import ProviderError
+    from docqa.service import DocQAService
+
+    svc = DocQAService(settings)
+
+    def boom(*_: object, **__: object) -> None:
+        raise ProviderError("401 Incorrect API key provided: sk-secret-1234")
+
+    svc.query = boom  # type: ignore[method-assign,assignment]
+    with TestClient(create_app(settings, service=svc)) as c:
+        r = c.post("/query", json={"question": "anything here?"})
+    assert r.status_code == 502
+    assert "sk-secret" not in r.text
