@@ -42,7 +42,7 @@ curl localhost:8000/query -H 'content-type: application/json' \
 ```
 
 Docker (verified: image builds, runs as non-root uid 10001, `/health` returns ok, container reports healthy):
-`docker compose up app`. pgvector variant: `docker compose --profile pgvector up` (compose file itself not run).
+`docker compose up app` (needs `DOCQA_API_KEY` in `.env`: the image binds 0.0.0.0, so it refuses to start without a key; ports are published on 127.0.0.1 only, set `DOCQA_BIND=0.0.0.0` to expose). pgvector variant: set `POSTGRES_PASSWORD` in `.env`, then `docker compose --profile pgvector up`. **UNVERIFIED:** no Docker daemon in the hardening environment, so only `docker compose config` rendering was checked after these changes, not the running containers.
 
 ## API
 

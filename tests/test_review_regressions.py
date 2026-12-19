@@ -145,3 +145,13 @@ def test_compose_binds_db_to_loopback_and_pins_sqlite_path() -> None:
     assert '"5432:5432"' not in compose
     assert "127.0.0.1:5432:5432" in compose
     assert "DOCQA_SQLITE_PATH: /data/docqa.sqlite3" in compose
+
+
+def test_compose_publishes_every_port_on_loopback_by_default() -> None:
+    import re
+
+    compose = (ROOT / "docker-compose.yml").read_text()
+    published = re.findall(r'ports:\s*\["([^"]+)"\]', compose)
+    assert len(published) == 3  # app, app-pgvector, db
+    for spec in published:
+        assert spec.startswith(("${DOCQA_BIND:-127.0.0.1}:", "127.0.0.1:")), spec
