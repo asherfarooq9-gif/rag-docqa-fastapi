@@ -9,7 +9,7 @@ robust when one retriever returns junk.
 import threading
 from typing import Protocol
 
-from rank_bm25 import BM25Okapi
+from rank_bm25 import BM25Plus
 
 from docqa.embeddings import Embedder
 from docqa.models import ChunkRecord, ScoredChunk
@@ -71,28 +71,33 @@ class HybridRetriever:
         self._candidate_k = candidate_k
         self._lock = threading.Lock()
         self._bm25_rev = -1
-        self._bm25: BM25Okapi | None = None
+        self._bm25: BM25Plus | None = None
         self._chunks: list[ChunkRecord] = []
 
-    def _ensure_bm25(self) -> None:
-        # Rebuilt lazily whenever the store revision changes (upload/delete).
+    def _ensure_bm25(self) -> tuple[BM25Plus | None, list[ChunkRecord]]:
+        """Return an index and the chunk list it was built from, as one consistent snapshot
+        (requests run in a threadpool; a concurrent rebuild must not swap one under us).
+        Rebuilt lazily whenever the store revision changes (upload/delete)."""
         with self._lock:
             rev = self._store.revision()
             if rev == self._bm25_rev:
-                return
+                return self._bm25, self._chunks
             self._chunks = self._store.all_chunks()
             corpus = [terms(c.text) for c in self._chunks]
-            self._bm25 = BM25Okapi(corpus) if any(corpus) else None
+            # BM25Plus, not Okapi: Okapi's IDF goes <= 0 for terms in half the corpus, so
+            # tiny corpora (one or two documents) scored nothing at all.
+            self._bm25 = BM25Plus(corpus) if any(corpus) else None
             self._bm25_rev = rev
+            return self._bm25, self._chunks
 
     def _bm25_ranking(self, query: str) -> list[tuple[ChunkRecord, float]]:
-        self._ensure_bm25()
+        bm25, chunks = self._ensure_bm25()
         q_terms = terms(query)
-        if self._bm25 is None or not q_terms:
+        if bm25 is None or not q_terms:
             return []
-        scores = self._bm25.get_scores(q_terms)
+        scores = bm25.get_scores(q_terms)
         order = sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)
-        return [(self._chunks[i], float(scores[i])) for i in order[: self._candidate_k]
+        return [(chunks[i], float(scores[i])) for i in order[: self._candidate_k]
                 if scores[i] > 0]  # fmt: skip
 
     def retrieve(self, query: str, top_k: int) -> list[ScoredChunk]:

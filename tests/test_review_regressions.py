@@ -23,6 +23,11 @@ def test_empty_or_stopword_only_context_is_not_a_match():
     assert context_scores(["", "the a"], gold) == (0.0, 0.0)
 
 
+def test_empty_or_stopword_only_context_is_not_a_match():
+    gold = ["The hub has two ethernet ports"]
+    assert context_scores(["", "the a"], gold) == (0.0, 0.0)
+
+
 def test_markdown_heading_parse_is_linear() -> None:
     start = time.perf_counter()
     parse_markdown(("# a" + " " * 1500 + "b\ntext\n").encode())
